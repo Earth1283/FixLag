@@ -1,13 +1,13 @@
 package io.github.Earth1283.fixLag.listeners
 
 import io.github.Earth1283.fixLag.FixLag
-import org.bukkit.Bukkit
+import io.github.Earth1283.fixLag.utils.TpsMonitor
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
 import org.bukkit.event.entity.SpawnerSpawnEvent
 
-class SpawnerOptimizer(plugin: FixLag) : Listener {
+class SpawnerOptimizer(private val plugin: FixLag) : Listener {
 
     private val config = plugin.configManager
 
@@ -15,7 +15,7 @@ class SpawnerOptimizer(plugin: FixLag) : Listener {
     fun onSpawnerSpawn(event: SpawnerSpawnEvent) {
         if (!config.isSpawnerOptimizerEnabled) return
 
-        val tps = Bukkit.getServer().tps[0]
+        val tps = TpsMonitor.tps1mOf(plugin)
         if (tps < config.spawnerOptimizerTpsThreshold) {
             event.isCancelled = true
         }

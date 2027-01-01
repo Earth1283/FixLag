@@ -4,7 +4,6 @@ import net.kyori.adventure.text.minimessage.MiniMessage
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer
 import org.bukkit.Bukkit
 import java.lang.management.ManagementFactory
-import java.text.DecimalFormat
 import java.util.logging.Level
 import java.util.logging.Logger
 
@@ -79,9 +78,7 @@ class PerformanceMonitor(private val messageManager: MessageManager, private val
         ))
     }
 
-    private fun formatDouble(d: Double): String {
-        return DecimalFormat("#.##").format(d)
-    }
+    private fun formatDouble(d: Double): String = String.format("%.2f", d)
 
     fun getServerInfo(): String {
         val tps = Bukkit.getServer().tps
@@ -95,8 +92,13 @@ class PerformanceMonitor(private val messageManager: MessageManager, private val
         val osName = System.getProperty("os.name")
 
         val osBean = ManagementFactory.getOperatingSystemMXBean()
-        val cpuLoad = osBean.systemLoadAverage
-        val cpuUsage = if (cpuLoad >= 0) formatDouble(cpuLoad * 100 / osBean.availableProcessors.toDouble()) + "%" else "Unavailable"
+        val processCpuLoad = (osBean as? com.sun.management.OperatingSystemMXBean)?.processCpuLoad?.takeIf { it >= 0.0 }
+        val cpuUsage = if (processCpuLoad != null) {
+            formatDouble(processCpuLoad * 100.0) + "%"
+        } else {
+            val cpuLoad = osBean.systemLoadAverage
+            if (cpuLoad >= 0) formatDouble(cpuLoad * 100 / osBean.availableProcessors.toDouble()) + "%" else "Unavailable"
+        }
 
         // Calculate Average Ping
         val onlinePlayers = Bukkit.getOnlinePlayers()
@@ -115,7 +117,7 @@ class PerformanceMonitor(private val messageManager: MessageManager, private val
             val worldEntries = Bukkit.getWorlds().joinToString("\n") { world ->
                 messageManager.getRawMessage("server_info_world_entry")
                     .replace("%fixlag_world_name%", world.name)
-                    .replace("%fixlag_world_chunks%", world.loadedChunks.size.toString())
+                    .replace("%fixlag_world_chunks%", world.chunkCount.toString())
                     .replace("%fixlag_world_entities%", world.entityCount.toString())
             }
             append(worldEntries)

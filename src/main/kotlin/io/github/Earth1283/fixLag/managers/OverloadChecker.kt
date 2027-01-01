@@ -1,19 +1,13 @@
 package io.github.Earth1283.fixLag.managers
 
 import io.github.Earth1283.fixLag.FixLag
-import io.github.Earth1283.fixLag.utils.EntityScan
+import io.github.Earth1283.fixLag.utils.TickBudget
 import org.bukkit.Bukkit
-import org.bukkit.Location
 import org.bukkit.scheduler.BukkitTask
-import java.util.UUID
-import kotlin.math.abs
-import kotlin.math.floor
 
 class OverloadChecker(private val plugin: FixLag) {
-    private data class Cell(val world: UUID, val x: Int, val y: Int, val z: Int)
-    private class Target(val id: UUID, val location: Location, var count: Int = 0)
-    private val scan = EntityScan(plugin)
     private var checkTask: BukkitTask? = null
+    private var scanTask: BukkitTask? = null
 
     fun startChecking(delayTicks: Long, periodTicks: Long) {
         stopChecking()
@@ -21,44 +15,61 @@ class OverloadChecker(private val plugin: FixLag) {
     }
 
     private fun check() {
-        if (scan.isRunning || plugin.configManager.entitiesToDelete.isEmpty()) return
-        val radius = plugin.config.getInt("overload-detection.radius", 50).coerceAtLeast(1).toDouble()
-        val threshold = plugin.config.getInt("overload-detection.critical-entity-count", 65).coerceAtLeast(1)
-        val targets = Bukkit.getOnlinePlayers().filter { !it.hasPermission("fixlag.overload.exempt") }
-            .map { Target(it.uniqueId, it.location) }
-        if (targets.isEmpty()) return
-        val buckets = mutableMapOf<Cell, MutableList<Target>>()
-        for (target in targets) {
-            val loc = target.location
-            val cell = Cell(loc.world!!.uid, floor(loc.x / radius).toInt(), floor(loc.y / radius).toInt(), floor(loc.z / radius).toInt())
-            for (dx in -1..1) for (dy in -1..1) for (dz in -1..1) {
-                buckets.getOrPut(cell.copy(x = cell.x + dx, y = cell.y + dy, z = cell.z + dz)) { mutableListOf() }.add(target)
-            }
-        }
-        val seen = mutableSetOf<UUID>()
-        scan.start(visit = { entity ->
-            if (entity.type.name in plugin.configManager.entitiesToDelete && seen.add(entity.uniqueId)) {
-                val loc = entity.location
-                val cell = Cell(entity.world.uid, floor(loc.x / radius).toInt(), floor(loc.y / radius).toInt(), floor(loc.z / radius).toInt())
-                for (target in buckets[cell].orEmpty()) {
-                    val p = target.location
-                    if (abs(loc.x - p.x) <= radius && abs(loc.y - p.y) <= radius && abs(loc.z - p.z) <= radius) target.count++
+        val targetTypes = plugin.configManager.entitiesToDeleteTypes
+        if (scanTask != null || targetTypes.isEmpty()) return
+
+        val radius = plugin.configManager.overloadRadius
+        val threshold = plugin.configManager.overloadCriticalEntityCount
+        val playerIds = Bukkit.getOnlinePlayers()
+            .filter { !it.hasPermission("fixlag.overload.exempt") }
+            .map { it.uniqueId }
+        if (playerIds.isEmpty()) return
+
+        var index = 0
+        scanTask = Bukkit.getScheduler().runTaskTimer(plugin, Runnable {
+            val remaining = TickBudget.remainingNanos()
+            if (remaining <= 0L) return@Runnable
+            val startNs = System.nanoTime()
+            val deadline = startNs + remaining
+            var processed = 0
+            try {
+                while (index < playerIds.size && (processed == 0 || System.nanoTime() < deadline)) {
+                    val id = playerIds[index++]
+                    processed++
+                    val player = Bukkit.getPlayer(id) ?: continue
+                    if (!player.isOnline || player.hasPermission("fixlag.overload.exempt")) continue
+                    val loc = player.location
+                    val world = loc.world ?: continue
+                    val count = world.getNearbyEntities(loc, radius, radius, radius) { entity ->
+                        entity.isValid && entity.type in targetTypes
+                    }.size
+                    if (count > threshold) {
+                        val message = plugin.messageManager.getMessage(
+                            "overload_warning",
+                            "<count>", count.toString(),
+                            "<player>", player.name
+                        )
+                        for (recipient in Bukkit.getOnlinePlayers()) {
+                            if (recipient.hasPermission("fixlag.overload.notify")) {
+                                recipient.sendMessage(message)
+                            }
+                        }
+                    }
                 }
+            } finally {
+                TickBudget.record(System.nanoTime() - startNs)
             }
-        }, complete = {
-            for (target in targets.filter { it.count > threshold }) {
-                val player = Bukkit.getPlayer(target.id) ?: continue
-                if (!player.isOnline || player.hasPermission("fixlag.overload.exempt") || player.world != target.location.world) continue
-                if (player.location.distanceSquared(target.location) > radius * radius) continue
-                val message = plugin.messageManager.getMessage("overload_warning", "<count>", target.count.toString(), "<player>", player.name)
-                Bukkit.getOnlinePlayers().filter { it.hasPermission("fixlag.overload.notify") }.forEach { it.sendMessage(message) }
+            if (index >= playerIds.size) {
+                scanTask?.cancel()
+                scanTask = null
             }
-        })
+        }, 1L, 1L)
     }
 
     fun stopChecking() {
         checkTask?.cancel()
         checkTask = null
-        scan.stop()
+        scanTask?.cancel()
+        scanTask = null
     }
 }

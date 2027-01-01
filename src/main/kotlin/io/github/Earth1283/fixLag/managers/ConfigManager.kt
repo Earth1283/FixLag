@@ -1,10 +1,15 @@
 package io.github.Earth1283.fixLag.managers
 
+import org.bukkit.entity.EntityType
 import org.bukkit.plugin.java.JavaPlugin
+import java.util.EnumMap
+import java.util.EnumSet
 
 class ConfigManager(private val plugin: JavaPlugin, private val messageManager: MessageManager) {
 
     var entitiesToDelete: Set<String> = emptySet()
+        private set
+    var entitiesToDeleteTypes: Set<EntityType> = EnumSet.noneOf(EntityType::class.java)
         private set
     var isIgnoreCustomNamedItems: Boolean = true
         private set
@@ -18,6 +23,10 @@ class ConfigManager(private val plugin: JavaPlugin, private val messageManager: 
         private set
     var overloadCheckIntervalTicks: Long = 30 * 20L
         private set
+    var overloadRadius: Double = 50.0
+        private set
+    var overloadCriticalEntityCount: Int = 65
+        private set
     var isLogMemoryStats: Boolean = false
         private set
     var updateCheckIntervalTicks: Long = 60 * 60 * 24 * 20L
@@ -29,6 +38,8 @@ class ConfigManager(private val plugin: JavaPlugin, private val messageManager: 
     var isChunkEntityLimitsEnabled: Boolean = false
         private set
     var chunkEntityLimits: Map<String, Int> = emptyMap()
+        private set
+    var chunkEntityLimitsByType: Map<EntityType, Int> = EnumMap(EntityType::class.java)
         private set
     var isChunkEntityLimitsSkipNamed: Boolean = true
         private set
@@ -47,6 +58,8 @@ class ConfigManager(private val plugin: JavaPlugin, private val messageManager: 
     var mobStackingMaxStackSize: Int = 50
         private set
     var mobStackingAllowedEntities: Set<String> = emptySet()
+        private set
+    var mobStackingAllowedTypes: Set<EntityType> = EnumSet.noneOf(EntityType::class.java)
         private set
     var mobStackingNameFormat: String = "&e%type% &6x%count%"
         private set
@@ -197,12 +210,17 @@ class ConfigManager(private val plugin: JavaPlugin, private val messageManager: 
         plugin.saveConfig()
 
         entitiesToDelete = config.getStringList("entities-to-delete").map { it.uppercase() }.toSet()
+        entitiesToDeleteTypes = EnumSet.noneOf(EntityType::class.java).apply {
+            for (name in entitiesToDelete) parseEntityType(name)?.let(this::add)
+        }
         isIgnoreCustomNamedItems = config.getBoolean("ignore-custom-named-items", true)
         deletionIntervalTicks = config.getLong("deletion-interval-seconds", 60) * 20L
         isEnableWarning = config.getBoolean("enable-warning", true)
         warningTimeTicks = config.getLong("warning-time-seconds", 5) * 20L
         notificationType = config.getString("notification-type", "CHAT")?.uppercase() ?: "CHAT"
         overloadCheckIntervalTicks = config.getLong("overload-detection.check-interval-seconds", 30) * 20L
+        overloadRadius = config.getInt("overload-detection.radius", 50).coerceAtLeast(1).toDouble()
+        overloadCriticalEntityCount = config.getInt("overload-detection.critical-entity-count", 65).coerceAtLeast(1)
         isLogMemoryStats = config.getBoolean("log-memory-stats", false)
         updateCheckIntervalTicks = config.getLong("update-check-interval-seconds", 60 * 60 * 24) * 20L
         updateUrl = config.getString("update-url", "https://api.modrinth.com/v2/project/fixlag/version") ?: "https://api.modrinth.com/v2/project/fixlag/version"
@@ -210,12 +228,17 @@ class ConfigManager(private val plugin: JavaPlugin, private val messageManager: 
         // Load Chunk Entity Limits Config
         isChunkEntityLimitsEnabled = config.getBoolean("chunk-entity-limits.enabled", false)
         val limitsMap = mutableMapOf<String, Int>()
+        val limitsEnumMap = EnumMap<EntityType, Int>(EntityType::class.java)
         config.getConfigurationSection("chunk-entity-limits.limits")?.let { section ->
             for (key in section.getKeys(false)) {
-                limitsMap[key.uppercase()] = section.getInt(key)
+                val upper = key.uppercase()
+                val limit = section.getInt(key)
+                limitsMap[upper] = limit
+                parseEntityType(upper)?.let { limitsEnumMap[it] = limit }
             }
         }
         chunkEntityLimits = limitsMap
+        chunkEntityLimitsByType = limitsEnumMap
         isChunkEntityLimitsSkipNamed = config.getBoolean("chunk-entity-limits.skip-custom-named", true)
         isChunkEntityLimitsSkipTamed = config.getBoolean("chunk-entity-limits.skip-tamed", true)
 
@@ -227,6 +250,9 @@ class ConfigManager(private val plugin: JavaPlugin, private val messageManager: 
         mobStackingRadius = config.getInt("mob-stacking.radius", 10)
         mobStackingMaxStackSize = config.getInt("mob-stacking.max-stack-size", 50)
         mobStackingAllowedEntities = config.getStringList("mob-stacking.allowed-entities").toSet()
+        mobStackingAllowedTypes = EnumSet.noneOf(EntityType::class.java).apply {
+            for (name in mobStackingAllowedEntities) parseEntityType(name)?.let(this::add)
+        }
         mobStackingNameFormat = config.getString("mob-stacking.name-format", "&e%type% &6x%count%") ?: "&e%type% &6x%count%"
 
         // Load Smart Clear Config
@@ -310,6 +336,9 @@ class ConfigManager(private val plugin: JavaPlugin, private val messageManager: 
 
         validateConfigValues()
     }
+
+    private fun parseEntityType(name: String): EntityType? =
+        runCatching { EntityType.valueOf(name.uppercase()) }.getOrNull()
 
     private fun org.bukkit.configuration.file.FileConfiguration.getSafeDouble(path: String, default: Double): Double {
         return if (this.contains(path)) this.getDouble(path).takeIf { it.isFinite() } ?: default else default

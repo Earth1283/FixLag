@@ -3,13 +3,24 @@ package io.github.Earth1283.fixLag
 import io.github.Earth1283.fixLag.commands.CommandManager
 import io.github.Earth1283.fixLag.listeners.*
 import io.github.Earth1283.fixLag.managers.*
+import io.github.Earth1283.fixLag.utils.EntitySweeper
 import io.github.Earth1283.fixLag.utils.Metrics
+import io.github.Earth1283.fixLag.utils.TpsMonitor
+import org.bukkit.event.HandlerList
+import org.bukkit.event.Listener
 import org.bukkit.plugin.java.JavaPlugin
 import org.bukkit.scheduler.BukkitTask
 
 open class FixLag : JavaPlugin() {
     private val featureTasks = mutableListOf<BukkitTask>()
+    private val registeredListeners = mutableSetOf<Listener>()
     private var metrics: Metrics? = null
+    private lateinit var entityUnloadRestoreListener: EntityUnloadRestoreListener
+
+    lateinit var tpsMonitor: TpsMonitor
+        private set
+    lateinit var entitySweeper: EntitySweeper
+        private set
     lateinit var overloadChecker: OverloadChecker
         private set
 
@@ -77,9 +88,11 @@ open class FixLag : JavaPlugin() {
         configManager = ConfigManager(this, messageManager)
         messageManager.logInfo("log_startup_config_loaded")
 
+        tpsMonitor = TpsMonitor(this)
+        entitySweeper = EntitySweeper(this)
         performanceMonitor = PerformanceMonitor(messageManager, logger)
         deletedItemsManager = DeletedItemsManager(this)
-        chunkAnalyzer = ChunkAnalyzer(this, messageManager)
+        chunkAnalyzer = ChunkAnalyzer(this, messageManager, entitySweeper)
         explosionOptimizer = ExplosionOptimizer(this)
         dynamicDistanceManager = DynamicDistanceManager(this)
         lagNotifier = LagNotifier(this)
@@ -96,8 +109,9 @@ open class FixLag : JavaPlugin() {
         traderLlamaDespawnFix = TraderLlamaDespawnFix(this)
         pigTeleportExploitFix = PigTeleportExploitFix(this)
         tntRaycastFix = TntRaycastFix(this)
+        entityUnloadRestoreListener = EntityUnloadRestoreListener(this)
         val configOptimizer = ServerConfigOptimizer(this, messageManager)
-        taskManager = TaskManager(this, configManager, messageManager, performanceMonitor, deletedItemsManager, dynamicDistanceManager, lagNotifier)
+        taskManager = TaskManager(this, configManager, messageManager, performanceMonitor, deletedItemsManager, dynamicDistanceManager, lagNotifier, entitySweeper)
         updateChecker = UpdateChecker(this, configManager, messageManager)
         commandManager = CommandManager(this, taskManager, performanceMonitor, messageManager, deletedItemsManager, chunkAnalyzer, configOptimizer, redstoneAnalyzer)
         mobStacker = MobStacker(this, configManager)
@@ -122,20 +136,10 @@ open class FixLag : JavaPlugin() {
         logFeature("Pig Teleport Exploit Fix (MC-311414)", configManager.isPigTeleportExploitFixEnabled)
         logFeature("TNT Raycast Fix (MC-263882)", configManager.isTntRaycastFixEnabled)
 
-        server.pluginManager.registerEvents(mobStacker, this)
-        server.pluginManager.registerEvents(explosionOptimizer, this)
+        // Always-on listeners; feature listeners are registered dynamically in syncListeners().
+        // HopperOptimizer manages its own registration via TpsMonitor so Paper keeps its fast path.
         server.pluginManager.registerEvents(deletedItemsManager, this)
-        server.pluginManager.registerEvents(chunkEntityLimiter, this)
-        server.pluginManager.registerEvents(spawnerOptimizer, this)
-        server.pluginManager.registerEvents(armorStandOptimizer, this)
-        server.pluginManager.registerEvents(hopperOptimizer, this)
-        server.pluginManager.registerEvents(panicModeManager, this)
-        server.pluginManager.registerEvents(collisionOptimizer, this)
-        server.pluginManager.registerEvents(villagerLobotomizer, this)
-        server.pluginManager.registerEvents(dolphinDrowningFix, this)
-        server.pluginManager.registerEvents(traderLlamaDespawnFix, this)
-        server.pluginManager.registerEvents(pigTeleportExploitFix, this)
-        server.pluginManager.registerEvents(tntRaycastFix, this)
+        server.pluginManager.registerEvents(entityUnloadRestoreListener, this)
         messageManager.logInfo("log_startup_events_registered")
 
         deletedItemsManager.loadItemsFromDisk()
@@ -196,10 +200,33 @@ open class FixLag : JavaPlugin() {
         messageManager.logInfo("log_startup_feature_status", "<feature>", name, "<status>", status)
     }
 
+    private fun syncListener(listener: Listener, enabled: Boolean) {
+        if (enabled && registeredListeners.add(listener)) {
+            server.pluginManager.registerEvents(listener, this)
+        } else if (!enabled && registeredListeners.remove(listener)) {
+            HandlerList.unregisterAll(listener)
+        }
+    }
+
+    private fun syncListeners() {
+        syncListener(mobStacker, configManager.isMobStackingEnabled)
+        syncListener(explosionOptimizer, configManager.isExplosionOptimizationEnabled)
+        syncListener(chunkEntityLimiter, configManager.isChunkEntityLimitsEnabled)
+        syncListener(spawnerOptimizer, configManager.isSpawnerOptimizerEnabled)
+        syncListener(armorStandOptimizer, configManager.isArmorStandOptimizerEnabled)
+        syncListener(dolphinDrowningFix, configManager.isDolphinDrowningFixEnabled)
+        syncListener(traderLlamaDespawnFix, configManager.isTraderLlamaDespawnFixEnabled)
+        syncListener(pigTeleportExploitFix, configManager.isPigTeleportExploitFixEnabled)
+        syncListener(tntRaycastFix, configManager.isTntRaycastFixEnabled)
+        chunkEntityLimiter.clearCache()
+    }
+
     fun restartTasks() {
         deletedItemsManager.onConfigReload()
+        syncListeners()
         featureTasks.forEach { it.cancel() }
         featureTasks.clear()
+        tpsMonitor.start { tps -> hopperOptimizer.updateThrottling(tps) }
         taskManager.startDeletionTask()
         taskManager.startSmartClearTask()
         taskManager.startDynamicDistanceTask()
@@ -225,14 +252,20 @@ open class FixLag : JavaPlugin() {
     override fun onDisable() {
         featureTasks.forEach { it.cancel() }
         featureTasks.clear()
+        if (::tpsMonitor.isInitialized) tpsMonitor.stop()
         if (::taskManager.isInitialized) taskManager.stop()
         if (::overloadChecker.isInitialized) overloadChecker.stopChecking()
         if (::experienceOrbMerger.isInitialized) experienceOrbMerger.stopScan()
+        if (::entitySweeper.isInitialized) entitySweeper.stopAll()
+        if (::hopperOptimizer.isInitialized) hopperOptimizer.disable()
+        if (::chunkEntityLimiter.isInitialized) chunkEntityLimiter.clearCache()
         if (::panicModeManager.isInitialized) panicModeManager.restoreAll()
         if (::collisionOptimizer.isInitialized) collisionOptimizer.restoreAll()
         if (::villagerLobotomizer.isInitialized) villagerLobotomizer.restoreAll()
         if (::deletedItemsManager.isInitialized) deletedItemsManager.shutdown()
         if (::updateChecker.isInitialized) updateChecker.stop()
+        registeredListeners.forEach { HandlerList.unregisterAll(it) }
+        registeredListeners.clear()
         metrics?.shutdown()
         if (::messageManager.isInitialized) {
             messageManager.logInfo("log_plugin_disabled")

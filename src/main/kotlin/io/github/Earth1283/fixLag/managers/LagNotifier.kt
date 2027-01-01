@@ -1,6 +1,7 @@
 package io.github.Earth1283.fixLag.managers
 
 import io.github.Earth1283.fixLag.FixLag
+import io.github.Earth1283.fixLag.utils.TpsMonitor
 import org.bukkit.Bukkit
 import java.lang.management.ManagementFactory
 import java.text.DecimalFormat
@@ -20,7 +21,7 @@ class LagNotifier(private val plugin: FixLag) {
 
         // TPS Check
         if (configManager.isLagNotificationsTpsEnabled) {
-            val tps = Bukkit.getServer().tps[0]
+            val tps = TpsMonitor.tps1mOf(plugin)
             if (tps < configManager.lagNotificationsTpsThreshold) {
                 triggerAlert("tps", now, cooldownMillis, "lag_alert_tps", "%fixlag_tps%", df.format(tps))
             }

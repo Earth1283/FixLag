@@ -4,6 +4,7 @@ import io.github.Earth1283.fixLag.FixLag
 import org.bukkit.Bukkit
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
+import org.bukkit.event.HandlerList
 import org.bukkit.event.Listener
 import org.bukkit.event.inventory.InventoryMoveItemEvent
 import org.bukkit.event.inventory.InventoryType
@@ -12,28 +13,47 @@ import java.util.concurrent.ThreadLocalRandom
 class HopperOptimizer(private val plugin: FixLag) : Listener {
 
     // Hysteresis: enter throttle mode when TPS drops below threshold, exit only when TPS
-    // recovers above recover-tps-threshold. Prevents flickering at borderline TPS values.
-    @Volatile private var isThrottling = false
+    // recovers above recover-tps-threshold. The listener is only registered while throttling
+    // so Paper keeps its fast path for hoppers whenever throttling is inactive.
+    @Volatile var isThrottling: Boolean = false
+        private set
+    private var registered: Boolean = false
+
+    fun updateThrottling(tps: Double) {
+        val config = plugin.configManager
+        if (!config.isHopperOptimizerEnabled) {
+            setThrottling(false)
+            return
+        }
+        val next = if (isThrottling) {
+            tps < config.hopperOptimizerRecoverTpsThreshold
+        } else {
+            tps < config.hopperOptimizerTpsThreshold
+        }
+        setThrottling(next)
+    }
+
+    fun disable() {
+        setThrottling(false)
+    }
+
+    private fun setThrottling(active: Boolean) {
+        isThrottling = active
+        if (active && !registered) {
+            Bukkit.getPluginManager().registerEvents(this, plugin)
+            registered = true
+        } else if (!active && registered) {
+            HandlerList.unregisterAll(this)
+            registered = false
+        }
+    }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onHopperMove(event: InventoryMoveItemEvent) {
-        if (!plugin.configManager.isHopperOptimizerEnabled) return
+        if (!isThrottling) return
         if (event.source.type != InventoryType.HOPPER) return
 
-        val tps = Bukkit.getServer().tps[0]
-        val config = plugin.configManager
-
-        if (isThrottling) {
-            if (tps >= config.hopperOptimizerRecoverTpsThreshold) {
-                isThrottling = false
-            }
-        } else {
-            if (tps < config.hopperOptimizerTpsThreshold) {
-                isThrottling = true
-            }
-        }
-
-        if (isThrottling && ThreadLocalRandom.current().nextDouble() < config.hopperOptimizerCancelChance) {
+        if (ThreadLocalRandom.current().nextDouble() < plugin.configManager.hopperOptimizerCancelChance) {
             event.isCancelled = true
         }
     }

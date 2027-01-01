@@ -3,19 +3,21 @@ package io.github.Earth1283.fixLag
 import be.seeseemelk.mockbukkit.MockBukkit
 import be.seeseemelk.mockbukkit.MockPlugin
 import be.seeseemelk.mockbukkit.ServerMock
-import be.seeseemelk.mockbukkit.inventory.InventoryMock
 import be.seeseemelk.mockbukkit.WorldMock
+import be.seeseemelk.mockbukkit.inventory.InventoryMock
 import io.github.Earth1283.fixLag.managers.ConfigManager
 import io.github.Earth1283.fixLag.managers.MessageManager
+import io.github.Earth1283.fixLag.utils.EntitySweeper
+import io.github.Earth1283.fixLag.utils.TpsMonitor
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
-import org.bukkit.inventory.InventoryHolder
 import org.bukkit.Chunk
 import org.bukkit.entity.Entity
-import java.util.UUID
+import org.bukkit.inventory.InventoryHolder
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.mockito.Mockito.*
+import java.util.UUID
 
 class TestServer : ServerMock() {
     var currentTps = 20.0
@@ -32,6 +34,8 @@ open class TestFixture {
     lateinit var config: ConfigManager
     lateinit var messages: MessageManager
     lateinit var featurePlugin: FixLag
+    lateinit var tpsMonitor: TpsMonitor
+    lateinit var entitySweeper: EntitySweeper
 
     @BeforeEach
     fun setupFixture() {
@@ -48,6 +52,8 @@ open class TestFixture {
         config = ConfigManager(plugin, messages)
         configure("deleted-items-persistence.enabled", false)
         featurePlugin = mock(FixLag::class.java)
+        tpsMonitor = TpsMonitor(featurePlugin)
+        entitySweeper = EntitySweeper(featurePlugin)
         `when`(featurePlugin.configManager).thenReturn(config)
         `when`(featurePlugin.messageManager).thenReturn(messages)
         `when`(featurePlugin.server).thenReturn(server)
@@ -55,6 +61,9 @@ open class TestFixture {
         `when`(featurePlugin.isEnabled).thenReturn(true)
         `when`(featurePlugin.logger).thenReturn(plugin.logger)
         `when`(featurePlugin.config).thenReturn(plugin.config)
+        `when`(featurePlugin.pluginLoader).thenReturn(plugin.pluginLoader)
+        `when`(featurePlugin.tpsMonitor).thenReturn(tpsMonitor)
+        `when`(featurePlugin.entitySweeper).thenReturn(entitySweeper)
     }
 
     fun configure(path: String, value: Any) {
@@ -72,6 +81,7 @@ open class TestFixture {
         `when`(chunk.isEntitiesLoaded).thenReturn(true)
         `when`(chunk.entities).thenReturn(entities)
         doReturn(arrayOf(chunk)).`when`(world).loadedChunks
+        doReturn(entities.toList()).`when`(world).entities
         for (entity in entities) {
             val id = UUID.randomUUID()
             `when`(entity.uniqueId).thenReturn(id)
@@ -83,5 +93,7 @@ open class TestFixture {
     }
 
     @AfterEach
-    fun cleanupFixture() { MockBukkit.unmock() }
+    fun cleanupFixture() {
+        MockBukkit.unmock()
+    }
 }

@@ -28,7 +28,7 @@ Staff can receive alerts for low TPS, high JVM heap usage, high average player p
 | `/fixlag optimizeconfig` | `fixlag.optimizeconfig` | Previews changes to selected settings in `bukkit.yml`, `spigot.yml`, `server.properties`, and Paper config files. Use `accept` to write the changes or `save-new` to save copies. |
 | `/fixlag status` | `fixlag.status` | Shows TPS, Panic Mode state, recovery queue size, and feature toggles. |
 | `/fixlag reload` | `fixlag.reload` | Reloads FixLag’s configuration and messages. |
-| `/serverinfo` | `fixlag.serverinfo` | Shows TPS, JVM memory use, system load when available, average ping, and per-world entity and loaded chunk counts. |
+| `/serverinfo` | `fixlag.serverinfo` | Shows TPS, JVM memory use, CPU usage when available, average ping, and per-world entity and loaded chunk counts. |
 | `/gcinfo` | `fixlag.gcinfo` | Shows JVM memory and garbage collection details. |
 
 Command permissions default to server operators.

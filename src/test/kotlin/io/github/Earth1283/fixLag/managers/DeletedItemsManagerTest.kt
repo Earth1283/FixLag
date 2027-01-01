@@ -134,4 +134,34 @@ class DeletedItemsManagerTest : TestFixture() {
         assertNotNull(player.openInventory.topInventory.getItem(45))
         assertNull(player.openInventory.topInventory.getItem(1))
     }
+
+    @Test
+    fun `batch mode defers GUI refresh and updates the open inventory in place`() {
+        manager.addDeletedItems(listOf(ItemStack(Material.STONE)))
+        manager.openChestGUI(player)
+        val initialInventory = player.openInventory.topInventory
+
+        manager.addDeletedItems(listOf(ItemStack(Material.DIAMOND)), deferRefresh = true)
+        server.scheduler.performOneTick()
+        assertNull(initialInventory.getItem(1))
+
+        manager.finishBatch()
+        server.scheduler.performOneTick()
+        assertSame(initialInventory, player.openInventory.topInventory)
+        assertEquals(Material.DIAMOND, initialInventory.getItem(1)?.type)
+    }
+
+    @Test
+    fun `adding items reuses the existing cleanup task and debounces disk saves`() {
+        configure("deleted-items-persistence.enabled", true)
+        manager.addDeletedItems(listOf(ItemStack(Material.STONE)))
+        val file = java.io.File(plugin.dataFolder, "deleted_items.yml")
+        assertFalse(file.exists())
+
+        manager.addDeletedItems(listOf(ItemStack(Material.DIAMOND)), deferRefresh = true)
+        manager.finishBatch()
+        manager.shutdown()
+        assertTrue(file.exists())
+        assertEquals(2, org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(file).getInt("count"))
+    }
 }

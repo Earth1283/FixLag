@@ -30,7 +30,7 @@ class MobStackerTest : TestFixture() {
         }
         val first = zombie()
         val second = zombie()
-        `when`(world.getNearbyEntities(location, 10.0, 10.0, 10.0)).thenReturn(listOf(first))
+        `when`(world.getNearbyEntities(eq(location), eq(10.0), eq(10.0), eq(10.0), any())).thenReturn(listOf(first))
         val event = CreatureSpawnEvent(second, CreatureSpawnEvent.SpawnReason.NATURAL)
         MobStacker(plugin, config).onCreatureSpawn(event)
         assertTrue(event.isCancelled)

@@ -2,7 +2,6 @@ package io.github.Earth1283.fixLag.utils
 
 import be.seeseemelk.mockbukkit.WorldMock
 import io.github.Earth1283.fixLag.TestFixture
-import org.bukkit.Chunk
 import org.bukkit.entity.Entity
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.*
@@ -26,42 +25,38 @@ class EntityScanTest : TestFixture() {
     }
 
     @Test
-    fun `large chunks are processed over multiple ticks and overlapping scans are rejected`() {
+    fun `large entity lists are processed over multiple ticks and overlapping scans are rejected`() {
         val world = spy(WorldMock())
         server.addWorld(world)
-        val entities = Array(400) { mock(Entity::class.java).also { `when`(it.isValid).thenReturn(true) } }
-        val chunk = mock(Chunk::class.java)
-        `when`(chunk.isLoaded).thenReturn(true)
-        `when`(chunk.isEntitiesLoaded).thenReturn(true)
-        `when`(chunk.entities).thenReturn(entities)
-        doReturn(arrayOf(chunk)).`when`(world).loadedChunks
+        val entities = List(1200) { mock(Entity::class.java).also { `when`(it.isValid).thenReturn(true) } }
+        doReturn(entities).`when`(world).entities
         val scan = EntityScan(plugin)
         var visited = 0
         var complete = false
         assertTrue(scan.start({ visited++ }, { complete = true }))
         assertFalse(scan.start({ error("overlapping scan") }))
         server.scheduler.performOneTick()
-        assertTrue(visited <= 128)
+        assertTrue(visited <= EntityScan.DEFAULT_MAX_PER_TICK)
         assertFalse(complete)
         repeat(100) { if (!complete) server.scheduler.performOneTick() }
         assertTrue(complete)
-        assertEquals(400, visited)
-        verify(chunk, times(1)).entities
+        assertEquals(1200, visited)
+        verify(world, times(1)).entities
+        verify(world, never()).loadedChunks
         assertFalse(scan.isRunning)
     }
 
     @Test
-    fun `chunks unloaded before their turn are never read or loaded`() {
+    fun `entities invalidated before their turn are skipped without touching chunks`() {
         val world = spy(WorldMock())
         server.addWorld(world)
-        val chunk = mock(Chunk::class.java)
-        `when`(chunk.isLoaded).thenReturn(false)
-        doReturn(arrayOf(chunk)).`when`(world).loadedChunks
+        val invalid = mock(Entity::class.java).also { `when`(it.isValid).thenReturn(false) }
+        doReturn(listOf(invalid)).`when`(world).entities
         var complete = false
-        EntityScan(plugin).start({ error("unloaded entity visited") }, { complete = true })
+        EntityScan(plugin).start({ error("invalid entity visited") }, { complete = true })
         repeat(5) { server.scheduler.performOneTick() }
         assertTrue(complete)
-        verify(chunk, never()).entities
+        verify(world, never()).loadedChunks
         verify(world, never()).getChunkAt(anyInt(), anyInt())
     }
 }

@@ -1,7 +1,7 @@
 package io.github.Earth1283.fixLag.listeners
 
 import io.github.Earth1283.fixLag.FixLag
-import org.bukkit.Bukkit
+import io.github.Earth1283.fixLag.utils.TpsMonitor
 import org.bukkit.Location
 import org.bukkit.block.Block
 import org.bukkit.event.EventHandler
@@ -10,7 +10,7 @@ import org.bukkit.event.Listener
 import org.bukkit.event.block.BlockExplodeEvent
 import org.bukkit.event.entity.EntityExplodeEvent
 
-class ExplosionOptimizer(plugin: FixLag) : Listener {
+class ExplosionOptimizer(private val plugin: FixLag) : Listener {
 
     private val config = plugin.configManager
     private val messageManager = plugin.messageManager
@@ -29,7 +29,7 @@ class ExplosionOptimizer(plugin: FixLag) : Listener {
     private fun optimizeExplosion(blockList: MutableList<Block>, location: Location) {
         if (!config.isExplosionOptimizationEnabled) return
 
-        val tps = Bukkit.getServer().tps[0]
+        val tps = TpsMonitor.tps1mOf(plugin)
         if (tps > config.explosionOptimizationTpsThreshold) return
 
         val maxBlocks = config.explosionOptimizationMaxBlocksLimit
@@ -54,7 +54,7 @@ class ExplosionOptimizer(plugin: FixLag) : Listener {
     @EventHandler(priority = EventPriority.LOWEST)
     fun onEntityExplodeYield(event: EntityExplodeEvent) {
         if (config.isExplosionOptimizationEnabled && config.isExplosionOptimizationDisableDrops) {
-            val tps = Bukkit.getServer().tps[0]
+            val tps = TpsMonitor.tps1mOf(plugin)
             if (tps <= config.explosionOptimizationTpsThreshold) {
                 event.yield = 0f
             }
@@ -64,7 +64,7 @@ class ExplosionOptimizer(plugin: FixLag) : Listener {
     @EventHandler(priority = EventPriority.LOWEST)
     fun onBlockExplodeYield(event: BlockExplodeEvent) {
         if (config.isExplosionOptimizationEnabled && config.isExplosionOptimizationDisableDrops) {
-            val tps = Bukkit.getServer().tps[0]
+            val tps = TpsMonitor.tps1mOf(plugin)
             if (tps <= config.explosionOptimizationTpsThreshold) {
                 event.yield = 0f
             }

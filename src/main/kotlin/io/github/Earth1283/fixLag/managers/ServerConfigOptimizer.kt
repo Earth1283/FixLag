@@ -1,5 +1,6 @@
 package io.github.Earth1283.fixLag.managers
 
+import io.github.Earth1283.fixLag.FixLag
 import org.bukkit.Bukkit
 import org.bukkit.command.CommandSender
 import org.bukkit.configuration.file.YamlConfiguration
@@ -93,7 +94,12 @@ class ServerConfigOptimizer(private val plugin: JavaPlugin, private val messageM
             checkSetting(changes, paperFile, paperConfig, "world-settings.default.optimize-explosions", false, true)
             checkSetting(changes, paperFile, paperConfig, "world-settings.default.mob-spawner-tick-rate", 1, 2)
             checkSetting(changes, paperFile, paperConfig, "world-settings.default.game-mechanics.disable-chest-cat-detection", false, true)
-            checkSetting(changes, paperFile, paperConfig, "world-settings.default.hopper.disable-move-event", false, true)
+            val hopperOptimizerActive = (plugin as? FixLag)?.let {
+                try { it.configManager.isHopperOptimizerEnabled } catch (_: UninitializedPropertyAccessException) { false }
+            } == true
+            if (!hopperOptimizerActive) {
+                checkSetting(changes, paperFile, paperConfig, "world-settings.default.hopper.disable-move-event", false, true)
+            }
             checkSetting(changes, paperFile, paperConfig, "world-settings.default.non-player-arrow-despawn-rate", -1, 60)
             checkSetting(changes, paperFile, paperConfig, "world-settings.default.creative-arrow-despawn-rate", -1, 60)
             checkSetting(changes, paperFile, paperConfig, "world-settings.default.prevent-moving-into-unloaded-chunks", false, true)
@@ -130,7 +136,12 @@ class ServerConfigOptimizer(private val plugin: JavaPlugin, private val messageM
             checkSetting(changes, paperWorldFile, paperWorldConfig, "tick-rates.mob-spawner", 1, 2)
             checkSetting(changes, paperWorldFile, paperWorldConfig, "tick-rates.grass-spread", 1, 4)
             checkSetting(changes, paperWorldFile, paperWorldConfig, "tick-rates.container-update", 1, 2)
-            checkSetting(changes, paperWorldFile, paperWorldConfig, "hopper.disable-move-event", false, true)
+            val hopperOptimizerActive = (plugin as? FixLag)?.let {
+                try { it.configManager.isHopperOptimizerEnabled } catch (_: UninitializedPropertyAccessException) { false }
+            } == true
+            if (!hopperOptimizerActive) {
+                checkSetting(changes, paperWorldFile, paperWorldConfig, "hopper.disable-move-event", false, true)
+            }
             checkSetting(changes, paperWorldFile, paperWorldConfig, "hopper.ignore-occluding-blocks", false, true)
         }
 

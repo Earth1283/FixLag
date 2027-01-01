@@ -1,9 +1,11 @@
 package io.github.Earth1283.fixLag.managers
 
-import io.github.Earth1283.fixLag.utils.EntityScan
+import io.github.Earth1283.fixLag.FixLag
+import io.github.Earth1283.fixLag.utils.EntitySweeper
+import io.github.Earth1283.fixLag.utils.TpsMonitor
 import org.bukkit.Bukkit
-import org.bukkit.entity.Item
 import org.bukkit.entity.Entity
+import org.bukkit.entity.Item
 import org.bukkit.entity.Trident
 import org.bukkit.inventory.ItemStack
 import org.bukkit.plugin.java.JavaPlugin
@@ -17,14 +19,15 @@ class TaskManager(
     private val performanceMonitor: PerformanceMonitor,
     private val deletedItemsManager: DeletedItemsManager,
     private val dynamicDistanceManager: DynamicDistanceManager,
-    private val lagNotifier: LagNotifier
+    private val lagNotifier: LagNotifier,
+    private val entitySweeper: EntitySweeper = EntitySweeper.of(plugin)
 ) {
 
     private var deletionTask: BukkitTask? = null
     private var smartClearTask: BukkitTask? = null
     private var dynamicDistanceTask: BukkitTask? = null
     private var lagNotifierTask: BukkitTask? = null
-    private val deletionScan = EntityScan(plugin)
+    private var deletionJob: EntitySweeper.SweepJob? = null
 
     private var lastDeletionTime = System.currentTimeMillis()
     private var warningSent = false
@@ -83,7 +86,7 @@ class TaskManager(
     private fun checkSmartClear() {
         if (!configManager.isSmartClearEnabled) return
 
-        val tps = Bukkit.getServer().tps[0]
+        val tps = TpsMonitor.tps1mOf(plugin)
         if (tps < configManager.smartClearTpsThreshold) {
             val currentTime = System.currentTimeMillis()
             if (currentTime - lastSmartClearTime >= configManager.smartClearCooldownTicks * 50L) {
@@ -111,26 +114,33 @@ class TaskManager(
     }
 
     fun deleteAndAnnounce() {
-        if (deletionScan.isRunning || configManager.entitiesToDelete.isEmpty()) return
+        if (deletionJob != null || configManager.entitiesToDeleteTypes.isEmpty()) return
         var deletedCount = 0
         val recovered = mutableListOf<ItemStack>()
-        deletionScan.start(visit = { entity ->
-            if (shouldDeleteEntity(entity)) {
-                when (entity) {
-                    is Item -> recovered.add(entity.itemStack.clone())
-                    is Trident -> recovered.add(entity.itemStack.clone())
+        deletionJob = entitySweeper.enqueue(
+            targetClass = null,
+            visit = { entity ->
+                if (shouldDeleteEntity(entity)) {
+                    when (entity) {
+                        is Item -> recovered.add(entity.itemStack.clone())
+                        is Trident -> recovered.add(entity.itemStack.clone())
+                    }
+                    entity.remove()
+                    deletedCount++
                 }
-                entity.remove()
-                deletedCount++
+            },
+            afterBatch = {
+                if (recovered.isNotEmpty()) {
+                    deletedItemsManager.addDeletedItems(recovered, deferRefresh = true)
+                    recovered.clear()
+                }
+            },
+            complete = {
+                deletionJob = null
+                deletedItemsManager.finishBatch()
+                announceDeletion(deletedCount)
             }
-        }, afterBatch = {
-            if (recovered.isNotEmpty()) {
-                deletedItemsManager.addDeletedItems(recovered)
-                recovered.clear()
-            }
-        }, complete = {
-            announceDeletion(deletedCount)
-        })
+        )
     }
 
     private fun announceDeletion(deletedCount: Int) {
@@ -155,15 +165,16 @@ class TaskManager(
     }
 
     internal fun shouldDeleteEntity(entity: Entity): Boolean {
-        if (!entity.isValid || entity.type.name !in configManager.entitiesToDelete) return false
+        if (!entity.isValid || entity.type !in configManager.entitiesToDeleteTypes) return false
         val stack = when (entity) {
             is Item -> entity.itemStack
             is Trident -> entity.itemStack
             else -> null
         }
+        val meta = if (stack != null && stack.hasItemMeta()) stack.itemMeta else null
         if (configManager.isIgnoreCustomNamedItems &&
-            (entity.customName != null || stack?.itemMeta?.hasDisplayName() == true)) return false
-        return entity !is Trident || stack?.itemMeta?.hasEnchants() != true
+            (entity.customName != null || meta?.hasDisplayName() == true)) return false
+        return entity !is Trident || meta?.hasEnchants() != true
     }
 
     fun stop() {
@@ -171,6 +182,7 @@ class TaskManager(
         smartClearTask?.cancel()
         dynamicDistanceTask?.cancel()
         lagNotifierTask?.cancel()
-        deletionScan.stop()
+        entitySweeper.cancel(deletionJob)
+        deletionJob = null
     }
 }

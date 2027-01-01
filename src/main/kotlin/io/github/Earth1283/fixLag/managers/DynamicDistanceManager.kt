@@ -1,6 +1,7 @@
 package io.github.Earth1283.fixLag.managers
 
 import io.github.Earth1283.fixLag.FixLag
+import io.github.Earth1283.fixLag.utils.TpsMonitor
 import net.kyori.adventure.text.minimessage.MiniMessage
 import org.bukkit.Bukkit
 import org.bukkit.World
@@ -15,7 +16,7 @@ class DynamicDistanceManager(private val plugin: FixLag) : BukkitRunnable() {
     override fun run() {
         if (!config.isDynamicDistanceEnabled) return
 
-        val tps = Bukkit.getServer().tps[0]
+        val tps = TpsMonitor.tps1mOf(plugin)
 
         for (world in Bukkit.getWorlds()) {
             val currentView = world.viewDistance
